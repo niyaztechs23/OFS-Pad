@@ -12,7 +12,9 @@ type Role = 'student' | 'teacher';
 export function AuthPage() {
   const [params] = useSearchParams();
   const { session } = useAuth();
-  const [mode, setMode] = useState<'login' | 'signup'>(params.get('mode') === 'signup' ? 'signup' : 'login');
+  const [mode, setMode] = useState<'login' | 'signup' | 'recover'>(
+    params.get('mode') === 'signup' ? 'signup' : params.get('mode') === 'recover' ? 'recover' : 'login',
+  );
   // Teacher onboarding is intentionally unlisted. Authorized staff use a private
   // invitation URL with `?mode=signup&role=teacher`; the approved email and
   // Supabase policies remain the real access control.
@@ -20,6 +22,11 @@ export function AuthPage() {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [recoveryEmail, setRecoveryEmail] = useState(params.get('email') ?? '');
+  const [recoveryOtp, setRecoveryOtp] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryStep, setRecoveryStep] = useState<'request' | 'verify' | 'password'>('request');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,6 +43,83 @@ export function AuthPage() {
     if (/teacher invitation|approved teacher email/i.test(msg)) return 'This email is not approved for teacher access.';
     if (role === 'teacher' && /database error saving new user/i.test(msg)) return 'This email is not approved for teacher access.';
     return msg;
+  };
+
+  const startRecovery = async () => {
+    const targetEmail = recoveryEmail.trim().toLowerCase();
+    if (!targetEmail) {
+      setError('Enter the email address linked to your OFS Pad account.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: err } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: `${window.location.origin}/auth?mode=recover`,
+      });
+      if (err) throw err;
+      setRecoveryEmail(targetEmail);
+      setRecoveryStep('verify');
+      setNotice('We sent a one-time verification code to your email. Enter it here to continue.');
+    } catch (err) {
+      setError(friendlyError(err instanceof Error ? err.message : 'Unable to send the recovery code. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyRecoveryCode = async () => {
+    if (!/^\d{6}$/.test(recoveryOtp.trim())) {
+      setError('Enter the 6-digit code from your email.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: err } = await supabase.auth.verifyOtp({
+        email: recoveryEmail.trim().toLowerCase(),
+        token: recoveryOtp.trim(),
+        type: 'recovery',
+      });
+      if (err) throw err;
+      setRecoveryStep('password');
+      setNotice('Code verified. Create a new password for your account.');
+    } catch (err) {
+      setError(friendlyError(err instanceof Error ? err.message : 'That code is invalid or expired.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveNewPassword = async () => {
+    if (newPassword.length < 8) {
+      setError('Use at least 8 characters for your new password.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('The password and confirmation do not match.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const { error: err } = await supabase.auth.updateUser({ password: newPassword });
+      if (err) throw err;
+      await supabase.auth.signOut();
+      setMode('login');
+      setRecoveryStep('request');
+      setPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setNotice('Password updated. You can now log in with your new password.');
+    } catch (err) {
+      setError(friendlyError(err instanceof Error ? err.message : 'Unable to update the password. Please try again.'));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -130,84 +214,89 @@ export function AuthPage() {
             <div className="text-center mb-7 lg:mb-4">
             <LogoFull className="w-20 h-20 mx-auto mb-4 lg:w-16 lg:h-16 lg:mb-3" />
             <h1 className="font-heading font-extrabold text-2xl text-ink-600 dark:text-white">
-              {mode === 'login' ? 'Welcome back' : 'Create your account'}
+              {mode === 'login' ? 'Welcome back' : mode === 'recover' ? 'Reset your password' : 'Create your account'}
             </h1>
             <p className="text-sm text-ink-400 dark:text-ink-200 mt-1">
-              {mode === 'login' ? 'Log in to your OFS Pad' : 'Join OFS Pad in a minute'}
+              {mode === 'login' ? 'Log in to your OFS Pad' : mode === 'recover' ? 'Verify your email before choosing a new password' : 'Join OFS Pad in a minute'}
             </p>
           </div>
 
-          {/* Mode tabs */}
-          <div className="grid grid-cols-2 gap-1 p-1 bg-ink-100/70 dark:bg-ink-800 rounded-xl mb-6 lg:mb-4">
-            {(['login', 'signup'] as const).map((m) => (
-              <button
-                key={m}
-                onClick={() => { setMode(m); setError(null); }}
-                className={`h-11 lg:h-10 rounded-lg font-heading font-semibold text-sm transition-colors ${
-                  mode === m
-                    ? 'bg-white dark:bg-ink-700 text-ink-600 dark:text-white shadow-sm'
-                    : 'text-ink-400 dark:text-ink-200'
-                }`}
-              >
-                {m === 'login' ? 'Log in' : 'Sign up'}
+          {mode === 'recover' ? (
+            <div className="space-y-4">
+              {recoveryStep === 'request' && (
+                <>
+                  <Field
+                    icon={<Mail size={18} />}
+                    label="Account email"
+                    placeholder="you@school.edu"
+                    type="email"
+                    value={recoveryEmail}
+                    onChange={setRecoveryEmail}
+                    required
+                  />
+                  <Button type="button" size="lg" fullWidth disabled={busy} onClick={() => void startRecovery()}>
+                    {busy ? 'Sending code…' : 'Send verification code'}
+                  </Button>
+                </>
+              )}
+              {recoveryStep === 'verify' && (
+                <>
+                  <p className="text-sm text-ink-400 dark:text-ink-200">Enter the 6-digit code sent to <strong>{recoveryEmail}</strong>.</p>
+                  <Field
+                    icon={<ShieldCheck size={18} />}
+                    label="Email verification code"
+                    placeholder="123456"
+                    type="text"
+                    value={recoveryOtp}
+                    onChange={setRecoveryOtp}
+                    required
+                  />
+                  <Button type="button" size="lg" fullWidth disabled={busy} onClick={() => void verifyRecoveryCode()}>
+                    {busy ? 'Checking code…' : 'Verify code'}
+                  </Button>
+                  <button type="button" className="w-full text-sm font-semibold text-ink-400 hover:text-ink-600 dark:text-ink-200 dark:hover:text-white" onClick={() => void startRecovery()} disabled={busy}>
+                    Resend code
+                  </button>
+                </>
+              )}
+              {recoveryStep === 'password' && (
+                <>
+                  <PasswordField label="New password" value={newPassword} onChange={setNewPassword} autoComplete="new-password" hint="Use at least 8 characters." />
+                  <PasswordField label="Confirm new password" value={confirmPassword} onChange={setConfirmPassword} autoComplete="new-password" />
+                  <Button type="button" size="lg" fullWidth disabled={busy} onClick={() => void saveNewPassword()}>
+                    {busy ? 'Updating password…' : 'Create new password'}
+                  </Button>
+                </>
+              )}
+              {error && <p className="text-sm text-clay-600 dark:text-clay-100 bg-clay-50 dark:bg-clay-500/20 rounded-lg px-3 py-2">{error}</p>}
+              {notice && <p className="text-sm text-leaf-700 dark:text-leaf-100 bg-leaf-50 dark:bg-ink-700/60 rounded-lg px-3 py-2">{notice}</p>}
+              <button type="button" className="w-full text-sm font-semibold text-ink-400 hover:text-ink-600 dark:text-ink-200 dark:hover:text-white" onClick={() => { setMode('login'); setRecoveryStep('request'); setError(null); setNotice(null); }}>
+                Back to log in
               </button>
-            ))}
-          </div>
-
-          <form onSubmit={submit} className="space-y-4 lg:space-y-3">
-            {mode === 'signup' && (
-              <Field
-                icon={<User size={18} />}
-                label="Full name"
-                placeholder="Aarav Sharma"
-                type="text"
-                value={fullName}
-                onChange={setFullName}
-                required
-              />
-            )}
-            <Field
-              icon={<Mail size={18} />}
-              label="Email"
-              placeholder="you@school.edu"
-              type="email"
-              value={email}
-              onChange={setEmail}
-              required
-            />
-            <PasswordField
-              label="Password"
-              value={password}
-              onChange={setPassword}
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              hint={mode === 'signup' ? 'Use at least 8 characters. Tap the eye to check what you typed.' : undefined}
-            />
-
-            {error && (
-              <p className="text-sm text-clay-600 dark:text-clay-100 bg-clay-50 dark:bg-clay-500/20 rounded-lg px-3 py-2">
-                {error}
-              </p>
-            )}
-            {notice && (
-              <p className="text-sm text-leaf-700 dark:text-leaf-100 bg-leaf-50 dark:bg-ink-700/60 rounded-lg px-3 py-2">
-                {notice}
-              </p>
-            )}
-
-            <Button type="submit" size="lg" fullWidth disabled={busy}>
-              {busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}
-            </Button>
-          </form>
-
-          <div className="flex items-center gap-3 my-5 lg:my-4">
-            <span className="h-px flex-1 bg-ink-100 dark:bg-ink-700" />
-            <span className="text-xs text-ink-300 dark:text-ink-300">or</span>
-            <span className="h-px flex-1 bg-ink-100 dark:bg-ink-700" />
-          </div>
-
-          <Button type="button" variant="outline" size="lg" fullWidth disabled={busy} onClick={() => void continueWithGoogle()}>
-            <Chrome size={18} /> Continue with Google
-          </Button>
+            </div>
+          ) : (
+            <>
+              {/* Mode tabs */}
+              <div className="grid grid-cols-2 gap-1 p-1 bg-ink-100/70 dark:bg-ink-800 rounded-xl mb-6 lg:mb-4">
+                {(['login', 'signup'] as const).map((m) => (
+                  <button key={m} type="button" onClick={() => { setMode(m); setError(null); setNotice(null); }} className={`h-11 lg:h-10 rounded-lg font-heading font-semibold text-sm transition-colors ${mode === m ? 'bg-white dark:bg-ink-700 text-ink-600 dark:text-white shadow-sm' : 'text-ink-400 dark:text-ink-200'}`}>
+                    {m === 'login' ? 'Log in' : 'Sign up'}
+                  </button>
+                ))}
+              </div>
+              <form onSubmit={submit} className="space-y-4 lg:space-y-3">
+                {mode === 'signup' && <Field icon={<User size={18} />} label="Full name" placeholder="Aarav Sharma" type="text" value={fullName} onChange={setFullName} required />}
+                <Field icon={<Mail size={18} />} label="Email" placeholder="you@school.edu" type="email" value={email} onChange={setEmail} required />
+                <PasswordField label="Password" value={password} onChange={setPassword} autoComplete={mode === 'login' ? 'current-password' : 'new-password'} hint={mode === 'signup' ? 'Use at least 8 characters. Tap the eye to check what you typed.' : undefined} />
+                {error && <p className="text-sm text-clay-600 dark:text-clay-100 bg-clay-50 dark:bg-clay-500/20 rounded-lg px-3 py-2">{error}</p>}
+                {notice && <p className="text-sm text-leaf-700 dark:text-leaf-100 bg-leaf-50 dark:bg-ink-700/60 rounded-lg px-3 py-2">{notice}</p>}
+                <Button type="submit" size="lg" fullWidth disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}</Button>
+              </form>
+              {mode === 'login' && <button type="button" className="mt-3 w-full text-sm font-semibold text-ink-400 hover:text-ink-600 dark:text-ink-200 dark:hover:text-white" onClick={() => { setMode('recover'); setError(null); setNotice(null); }}>Forgot password?</button>}
+              <div className="flex items-center gap-3 my-5 lg:my-4"><span className="h-px flex-1 bg-ink-100 dark:bg-ink-700" /><span className="text-xs text-ink-300 dark:text-ink-300">or</span><span className="h-px flex-1 bg-ink-100 dark:bg-ink-700" /></div>
+              <Button type="button" variant="outline" size="lg" fullWidth disabled={busy} onClick={() => void continueWithGoogle()}><Chrome size={18} /> Continue with Google</Button>
+            </>
+          )}
 
           <p className="text-center text-xs text-ink-300 dark:text-ink-300 mt-5 lg:mt-4">
             {mode === 'login'

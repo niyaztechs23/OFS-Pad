@@ -232,6 +232,12 @@ export default function ProfilePage() {
                     Your school email is your registered sign-in identity.
                   </span>
                 </div>
+                <Link
+                  to="/auth?mode=recover"
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-ink-100 px-4 text-sm font-heading font-semibold text-ink-500 transition-colors hover:bg-ink-50 hover:text-ink-600 dark:border-ink-700 dark:text-ink-100 dark:hover:bg-ink-700 dark:hover:text-white"
+                >
+                  <KeyRound size={17} /> Reset password by email OTP
+                </Link>
               </div>
             </Card>
           </div>

@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { ThemeProvider } from '@/components/theme/ThemeProvider';
 import { AuthProvider, useAuth } from '@/components/auth/AuthProvider';
 import { RequireRole } from '@/components/auth/RequireRole';
@@ -31,7 +31,10 @@ function HomeOrDashboard() {
 }
 
 function AuthOrRedirect() {
+  const [params] = useSearchParams();
   const { session, profile, loading } = useAuth();
+  const isRecovery = params.get('mode') === 'recover';
+  if (isRecovery) return <AuthPage />;
   if (loading) return <AuthPage />;
   if (!session) return <AuthPage />;
   if (!profile) return <AuthPage />;

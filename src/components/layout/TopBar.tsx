@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bell, Moon, Sun, LogOut, ChevronRight } from 'lucide-react';
 import { useTheme } from '@/components/theme/ThemeProvider';
@@ -30,33 +30,80 @@ export function TopBar({
   const { signOut, session, profile } = useAuth();
   const navigate = useNavigate();
   const [bellOpen, setBellOpen] = useState(false);
+  const [browserPermission, setBrowserPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return window.Notification.permission;
+  });
   const bellRef = useRef<HTMLDivElement>(null);
+  const knownNotificationIds = useRef<Set<string> | null>(null);
 
   // Students see their notifications and grades. Teachers see work waiting to be graded.
   const student = useStudentNotifications(role === 'student' ? session?.userId : undefined);
   const teacher = useToGrade(role === 'teacher' ? session?.userId : undefined);
 
-  const rows: Row[] =
-    role === 'teacher'
-      ? teacher.items.map((g) => ({
-          id: g.id,
-          title: 'Needs grading',
-          body: `${g.student_name} submitted "${g.title}"`,
-          time: timeAgo(g.submitted_at),
-          read: false,
-          href: `/teacher/assignments?review=${g.assignment_id}&submission=${g.id}`,
-        }))
-      : role === 'student'
-      ? student.items.map((n) => ({
-          id: n.id,
-          title: n.title,
-          body: n.body,
-          time: n.at ? timeAgo(n.at) : 'Graded',
-          read: n.read,
-          href: n.href,
-        }))
-      : [];
+  const rows = useMemo<Row[]>(
+    () =>
+      role === 'teacher'
+        ? teacher.items.map((g) => ({
+            id: g.id,
+            title: 'Needs grading',
+            body: `${g.student_name} submitted "${g.title}"`,
+            time: timeAgo(g.submitted_at),
+            read: false,
+            href: `/teacher/assignments?review=${g.assignment_id}&submission=${g.id}`,
+          }))
+        : role === 'student'
+        ? student.items.map((n) => ({
+            id: n.id,
+            title: n.title,
+            body: n.body,
+            time: n.at ? timeAgo(n.at) : 'Graded',
+            read: n.read,
+            href: n.href,
+          }))
+        : [],
+    [role, student.items, teacher.items]
+  );
   const unread = rows.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    knownNotificationIds.current = null;
+  }, [session?.userId, role]);
+
+  useEffect(() => {
+    if (!session?.userId || rows.length === 0) return;
+    const currentIds = new Set(rows.map((row) => row.id));
+    if (!knownNotificationIds.current) {
+      knownNotificationIds.current = currentIds;
+      return;
+    }
+
+    const newRows = rows.filter((row) => !knownNotificationIds.current?.has(row.id));
+    knownNotificationIds.current = currentIds;
+    if (browserPermission !== 'granted' || newRows.length === 0) return;
+
+    for (const row of newRows.slice(0, 3)) {
+      try {
+        const alert = new window.Notification(row.title, { body: row.body, tag: `ofs-pad:${row.id}` });
+        alert.onclick = () => {
+          window.focus();
+          navigate(row.href);
+          alert.close();
+        };
+      } catch {
+        // Browser notification APIs can be blocked by browser or OS settings.
+      }
+    }
+  }, [browserPermission, navigate, rows, session?.userId]);
+
+  const enableBrowserNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserPermission('unsupported');
+      return;
+    }
+    const permission = await window.Notification.requestPermission();
+    setBrowserPermission(permission);
+  };
 
   useEffect(() => {
     function onClick(e: MouseEvent) {
@@ -140,6 +187,21 @@ export function TopBar({
                 <span className="text-xs text-ink-300 dark:text-ink-200">{unread} unread</span>
               )}
             </div>
+            {role !== 'admin' && browserPermission !== 'granted' && browserPermission !== 'unsupported' && (
+              <div className="px-4 py-2.5 border-b border-ink-100 dark:border-ink-700 bg-ink-50/60 dark:bg-ink-700/30">
+                <button
+                  onClick={() => void enableBrowserNotifications()}
+                  className="text-xs font-semibold text-ink-500 hover:text-ink-700 dark:text-ink-100 dark:hover:text-white"
+                >
+                  Enable browser alerts for new updates
+                </button>
+              </div>
+            )}
+            {browserPermission === 'denied' && (
+              <p className="px-4 py-2 text-xs text-ink-300 dark:text-ink-200 border-b border-ink-100 dark:border-ink-700">
+                Browser alerts are blocked. Allow notifications in your browser settings to enable them.
+              </p>
+            )}
             <ul className="max-h-80 overflow-y-auto no-scrollbar divide-y divide-ink-50 dark:divide-ink-700">
               {rows.length === 0 && (
                 <li className="px-4 py-6 text-center text-sm text-ink-300 dark:text-ink-200">

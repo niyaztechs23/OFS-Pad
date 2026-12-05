@@ -70,8 +70,8 @@ export function AuthPage() {
   };
 
   const verifyRecoveryCode = async () => {
-    if (!/^\d{6}$/.test(recoveryOtp.trim())) {
-      setError('Enter the 6-digit code from your email.');
+    if (!/^\d{8}$/.test(recoveryOtp.trim())) {
+      setError('Enter the 8-digit code from your email.');
       return;
     }
     setBusy(true);
@@ -241,14 +241,16 @@ export function AuthPage() {
               )}
               {recoveryStep === 'verify' && (
                 <>
-                  <p className="text-sm text-ink-400 dark:text-ink-200">Enter the 6-digit code sent to <strong>{recoveryEmail}</strong>.</p>
+                  <p className="text-sm text-ink-400 dark:text-ink-200">Enter the 8-digit code sent to <strong>{recoveryEmail}</strong>.</p>
                   <Field
                     icon={<ShieldCheck size={18} />}
                     label="Email verification code"
-                    placeholder="123456"
+                    placeholder="12345678"
                     type="text"
                     value={recoveryOtp}
                     onChange={setRecoveryOtp}
+                    inputMode="numeric"
+                    maxLength={8}
                     required
                   />
                   <Button type="button" size="lg" fullWidth disabled={busy} onClick={() => void verifyRecoveryCode()}>
@@ -330,6 +332,8 @@ function Field({
   value,
   onChange,
   required,
+  inputMode,
+  maxLength,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -338,6 +342,8 @@ function Field({
   value: string;
   onChange: (v: string) => void;
   required?: boolean;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  maxLength?: number;
 }) {
   return (
     <label className="block">
@@ -350,6 +356,8 @@ function Field({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           required={required}
+          inputMode={inputMode}
+          maxLength={maxLength}
           className="w-full h-12 lg:h-11 pl-11 pr-4 rounded-xl bg-white dark:bg-ink-800 border border-ink-100 dark:border-ink-700 text-ink-600 dark:text-white placeholder:text-ink-300 focus:outline-none focus:border-ink-400 focus:ring-2 focus:ring-ink-100 dark:focus:ring-ink-700 transition-colors"
         />
       </span>

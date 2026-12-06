@@ -12,6 +12,13 @@ function decodeBase64Url(value: string): Uint8Array {
 
 export async function enablePushNotifications(userId: string): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+  if ('Notification' in window) {
+    if (Notification.permission === 'denied') return false;
+    if (Notification.permission !== 'granted') {
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') return false;
+    }
+  }
   const registration = await navigator.serviceWorker.register('/sw.js');
   const existing = await registration.pushManager.getSubscription();
   const subscription = existing ?? await registration.pushManager.subscribe({

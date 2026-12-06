@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BookOpen,
+  Bell,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -25,6 +26,7 @@ import { navForRole } from '@/data/nav';
 import { useStudentAssignments, useStudentClasses } from '@/hooks/useStudent';
 import { useNotebooks } from '@/hooks/useNotebooks';
 import { useTeacherAssignments, useTeacherClasses, useToGrade } from '@/hooks/useTeacher';
+import { enablePushNotifications } from '@/lib/push';
 import type { SubjectKey } from '@/data/mock';
 
 const roleLabel: Record<Role, string> = {
@@ -84,6 +86,13 @@ export default function ProfilePage() {
     lastSignIn?: string;
     provider?: string;
   }>({});
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return window.Notification.permission;
+  });
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -102,6 +111,46 @@ export default function ProfilePage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return undefined;
+    void navigator.serviceWorker
+      .getRegistration('/sw.js')
+      .then((registration) => registration?.pushManager.getSubscription())
+      .then((subscription) => {
+        if (active) setPushEnabled(Boolean(subscription));
+      })
+      .catch(() => {
+        if (active) setPushEnabled(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleEnablePush = async () => {
+    if (!session?.userId) return;
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      const enabled = await enablePushNotifications(session.userId);
+      const permission = typeof window !== 'undefined' && 'Notification' in window ? window.Notification.permission : 'unsupported';
+      setNotificationPermission(permission);
+      setPushEnabled(enabled);
+      setPushMessage(
+        enabled
+          ? 'Background alerts are enabled on this browser.'
+          : permission === 'denied'
+          ? 'Notifications are blocked. Allow them in your browser site settings, then try again.'
+          : 'We could not enable alerts on this browser. Please try again.'
+      );
+    } catch {
+      setPushMessage('We could not enable alerts on this browser. Please try again.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const stats = useMemo(() => {
     if (isStudent) {
@@ -238,6 +287,41 @@ export default function ProfilePage() {
                 >
                   <KeyRound size={17} /> Reset password by email OTP
                 </Link>
+              </div>
+            </Card>
+
+            {/* Notification settings */}
+            <Card>
+              <div className="flex items-start gap-3">
+                <span className="w-10 h-10 shrink-0 grid place-items-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-700/20 dark:text-amber-100">
+                  <Bell size={19} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-heading font-bold text-lg text-ink-600 dark:text-white">Notification settings</h2>
+                    {pushEnabled && <Badge tone="leaf">Enabled</Badge>}
+                  </div>
+                  <p className="text-sm text-ink-400 dark:text-ink-200 mt-1">
+                    Get important assignments, announcements, doubt answers, grades, and exam reminders even when OFS Pad is not open.
+                  </p>
+                  <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
+                    {!pushEnabled && notificationPermission !== 'unsupported' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleEnablePush()}
+                        disabled={pushBusy}
+                        className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-ink-600 px-4 text-sm font-heading font-semibold text-white transition-colors hover:bg-ink-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-ink-500 dark:hover:bg-ink-400"
+                      >
+                        <Bell size={17} /> {pushBusy ? 'Enabling alerts…' : 'Enable notifications'}
+                      </button>
+                    )}
+                    {pushEnabled && <span className="text-sm font-semibold text-leaf-700 dark:text-leaf-100">This browser is subscribed.</span>}
+                    {notificationPermission === 'denied' && (
+                      <span className="text-xs text-ink-400 dark:text-ink-200">Allow notifications in your browser site settings first.</span>
+                    )}
+                  </div>
+                  {pushMessage && <p className="mt-3 text-xs text-ink-400 dark:text-ink-200">{pushMessage}</p>}
+                </div>
               </div>
             </Card>
           </div>

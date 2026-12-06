@@ -8,6 +8,7 @@ import { useStudentNotifications } from '@/hooks/useStudent';
 import { useToGrade } from '@/hooks/useTeacher';
 import { timeAgo } from '@/utils/time';
 import { type Notification } from '@/data/mock';
+import { enablePushNotifications } from '@/lib/push';
 
 type Row = {
   id: string;
@@ -103,6 +104,13 @@ export function TopBar({
     }
     const permission = await window.Notification.requestPermission();
     setBrowserPermission(permission);
+    if (permission === 'granted' && session?.userId) {
+      try {
+        await enablePushNotifications(session.userId);
+      } catch {
+        // Active browser alerts still work if push subscription setup is unavailable.
+      }
+    }
   };
 
   useEffect(() => {
